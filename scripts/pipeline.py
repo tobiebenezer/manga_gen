@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from image_queue import image_queue
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = ROOT / "youtube-video-compiler" / "scripts"
 
@@ -42,7 +44,7 @@ def draft_edits(production, parts):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("stage", choices=["prepare", "audio", "edits", "render"])
+    p.add_argument("stage", choices=["prepare", "audio", "edits", "image-queue", "render"])
     p.add_argument("story", type=Path)
     p.add_argument("--parts", default="all", help="all or comma-separated IDs such as p01,p07")
     p.add_argument("--mode", choices=["local-preview", "assemble-wavs", "edge-tts", "gemini-api"], default="assemble-wavs")
@@ -53,6 +55,9 @@ def main():
     p.add_argument("--concat-final", action="store_true")
     args = p.parse_args()
     story = args.story.resolve()
+    if args.stage == "image-queue":
+        print(json.dumps(image_queue(story / "production", args.parts), indent=2, ensure_ascii=False))
+        return
     if args.stage == "prepare":
         run(ROOT / "youtube-script-writer/scripts/assemble_script.py", story)
         run(COMPILER / "parse_storyboard.py", story)

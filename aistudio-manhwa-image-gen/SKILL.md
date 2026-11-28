@@ -1,14 +1,16 @@
 ---
 name: aistudio-manhwa-image-gen
-description: Generate consistent character sheets, recurring props, and timed flat-color webtoon artwork using the available image generator or the user's chosen AI Studio workflow.
+description: Generate or resume webtoon images from the final prompt pack supplied by Manhwa Recap Storyboard v3. Use for character anchors, story panels and composites in ChatGPT Images or the user's chosen AI Studio environment.
 ---
 
-# Manhwa Image Generation
+# Generate images from a storyboard prompt pack
 
-Use Manhwa Recap Storyboard v3 for pacing, reference sheets and reveal rules. Read the project's series bible and reviewed beat list. Match the current user's visual references; the default is flat 2D Korean drama webtoon art with fine contours and restrained cel shadows.
+Read the supplied prompt pack, or the selected files in `production/prompts/pNN.json`. Manhwa Recap Storyboard v3 owns the wording, composition, layout, reveal decisions and reference assignments. If prompts are missing, route those assets to v3. A script, draft beat or raw panel cue still needs that prompt-writing stage. A prompt-only request ends when v3 delivers its pack.
 
-Generate or ingest neutral identity and location references. Review the first character sheet and scene together. Keep identity tied to the master sheet across batches. Assign references by role, use an earlier scene frame only for deliberate continuity, and preserve the story's actual era and setting.
+Each pack contains an `assets` array. Each unique asset has `asset_id`, `output` (path relative to the production directory), `prompt` (complete generation text including the active style lock), and `references` (ordered objects with `path` relative to production and `role` such as identity, style or location). Use asset IDs and paths consistently across parts. In the timed edit each appearance points to its asset; repeated appearances, pans and editor overlays need no new image.
 
-Generate each NEW composition using its prompt, shot layout and reference anchors. Keep editor lettering and future reveals out of the base artwork. Use clean insets and reaction strips where the spoken beat calls for them. Follow [prompt templates](references/prompt-templates.md) for missing prompts. Save each output using its agreed filename in `production/assets/panels`. Keep existing files for REUSE appearances. Use the native image generator in ChatGPT Work where available. If the user chooses AI Studio, use the available image model and identify each downloaded asset before mapping it.
-
-Check the parsed asset queue with [check_panel_progress.py](scripts/check_panel_progress.py). For a revised storyboard check the final beat filenames directly. Inspect batches for character and prop drift, readable staging and correct counts. Deliver reference sheets and story artwork as separate assets.
+1. Load final prompts and referenced files. Generate missing master sheets first when another asset depends on them. If a supplied reference is unavailable, identify it and continue with independent assets.
+2. Send the stored prompt verbatim and attach the specified visual references in order. Use ChatGPT's native image generation here or AI Studio when requested and available. Honor the selected batch or part. Separate reference sheets from story frames.
+3. Match each returned image to the asset ID immediately. Inspect style, character identity, composition, continuity and premature reveals. Save an accepted image to its declared path. For an image in the wrong format, convert the image or correct the handoff consistently; changing a file extension alone does not convert it.
+4. Reuse accepted images and resume missing jobs. Treat an existing file as a candidate for review. Retry failed renders with the same prompt. Route substantive prompt changes to v3 and preserve the revised prompt with the result.
+5. Report generated, reused, failed and blocked asset IDs and file paths. Deliver requested images. Keep actual caption text, panel masks, motion and timing in the editor's manifest.

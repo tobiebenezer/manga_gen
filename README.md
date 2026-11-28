@@ -13,7 +13,7 @@ python3 scripts/pipeline.py audio /path/to/story --mode local-preview --parts p0
 
 The local voice uses FFmpeg's flite filter. Use `--mode assemble-wavs --overwrite` to replace the audition with voice recordings, or select an available [online speech backend](aistudio-script-to-audio/SKILL.md).
 
-Review the generated edit and beat timings against the voice-over. Generate panels using the [image skill](aistudio-manhwa-image-gen/SKILL.md) and save their exact filenames under `production/assets/panels/`. Put the reviewed per-part JSON in `production/storyboards/`. The [compiler guide](youtube-video-compiler/SKILL.md) describes timed text and masked panels.
+Review the generated edit and beat timings against the voice-over. Write the final prompts with [Manhwa Recap Storyboard v3](manhwa-recap-storyboard-v3/SKILL.md) and save them under `production/prompts/pNN.json`. Inspect unique pending jobs with `python3 scripts/pipeline.py image-queue /path/to/story --parts p01`. Generate those prompts verbatim using the [image skill](aistudio-manhwa-image-gen/SKILL.md) and save their exact filenames under `production/assets/panels/`. Put the reviewed per-part JSON in `production/storyboards/`. The [compiler guide](youtube-video-compiler/SKILL.md) describes timed text and masked panels.
 
 ```sh
 python3 scripts/pipeline.py render /path/to/story --parts p01
