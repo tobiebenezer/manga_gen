@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-CUE_RE = re.compile(r"^\[(PANEL / SCENE|VISUAL|CUT / ZOOM|ON-SCREEN[^:\]]*|SFX|BGM SHIFT|MOTION|PAUSE)\s*:?\s*(.*?)\]\s*$")
+CUE_RE = re.compile(r"^\[(PANEL / SCENE|PANEL|SCENE|VISUAL|CUT / ZOOM|ON-SCREEN[^:\]]*|SFX|BGM SHIFT|MOTION|PAUSE)\s*:?\s*(.*?)\]\s*$")
 PART_HEADER_RE = re.compile(r"^#\s+(.+)$")
 SECTION_HEADER_RE = re.compile(r"^###\s+(?:\[([^\]]+)\]\s*)?(.+)$")
 
@@ -68,7 +68,7 @@ def extract_sfx_stems(sfx_text: str) -> list[dict]:
     parts = [p.strip() for p in re.split(r"->|→", sfx_text) if p.strip()]
     stems = []
     for idx, raw in enumerate(parts):
-        slug = classify_bucket(raw, SFX_SLUG_MAP, "ui_chime")
+        slug = classify_bucket(raw, SFX_SLUG_MAP, re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_") or "effect")
         stems.append({
             "raw": raw,
             "slug": slug,
@@ -169,7 +169,7 @@ def parse_markdown_part(
         if m_cue:
             cue_type = m_cue.group(1).strip()
             cue_body = m_cue.group(2).strip()
-            if cue_type in ("PANEL / SCENE", "VISUAL", "CUT / ZOOM"):
+            if cue_type in ("PANEL / SCENE", "SCENE", "PANEL", "VISUAL", "CUT / ZOOM"):
                 panel_counter += 1
                 pid = f"{part_id}_panel_{panel_counter:02d}"
                 current_ambience = classify_bucket(cue_body, AMBIENCE_BUCKETS, current_ambience)
@@ -198,16 +198,6 @@ def parse_markdown_part(
                     "line": line_no,
                 }
                 huds.append(pending_hud)
-                # Augment the current panel prompt so art generators natively render a diegetic floating manhwa screen
-                hud_visual_desc = (
-                    f"Featuring an in-scene diegetic translucent glowing cyan/blue floating holographic status window "
-                    f"in 3D perspective ALWAYS right in front of the MAIN CHARACTER (MC)'s hand or chest (never in front of side characters), displaying: [{hud_label}: {cue_body}]. "
-                    f"Neon cyan glowing borders, gold corner filigree, floating mana motes, authentic Korean webtoon system interface."
-                )
-                if pending_panel:
-                    pending_panel["prompt"] += f" | {hud_visual_desc}"
-                elif panels:
-                    panels[-1]["prompt"] += f" | {hud_visual_desc}"
             elif cue_type == "BGM SHIFT":
                 current_bgm = classify_bucket(cue_body, BGM_BUCKETS, current_bgm)
             elif cue_type == "SFX":
@@ -233,7 +223,7 @@ def parse_markdown_part(
         if current_panel_id is None:
             panel_counter += 1
             pid = f"{part_id}_panel_{panel_counter:02d}"
-            current_panel_prompt = f"Dark fantasy manhwa establishing shot for {title}, {current_section}"
+            current_panel_prompt = f"Establish {current_section} in {title}. Show the opening action: {spoken}"
             panels.append({
                 "id": pid,
                 "part_id": part_id,
@@ -366,8 +356,20 @@ def main() -> None:
     story_dir = args.story_dir.resolve()
     parts_dir = story_dir / "parts"
     part_files = sorted(parts_dir.glob("part_*.md"))
-    available_nums = [int(re.search(r"part_(\d+)\.md$", p.name).group(1)) for p in part_files]
+    files = {}
+    for path in part_files:
+        match = re.fullmatch(r"part_(\d+)(?:\(\d+\))?\.md", path.name)
+        if not match:
+            continue
+        number = int(match[1])
+        if number in files:
+            parser.error(f"Two inputs for part {number}: {files[number].name}, {path.name}")
+        files[number] = path
+    available_nums = sorted(files)
     selected_nums = parse_parts_arg(args.parts, available_nums)
+
+    if not selected_nums:
+        parser.error("No matching part scripts in parts/")
 
     prod_dir = story_dir / "production"
     chunks_dir = prod_dir / "audio" / "tts_chunks"
@@ -381,7 +383,7 @@ def main() -> None:
     all_amb_buckets: set[str] = set()
 
     for num in selected_nums:
-        pfile = parts_dir / f"part_{num:02d}.md"
+        pfile = files[num]
         pid = f"p{num:02d}"
         parsed = parse_markdown_part(pfile, pid, args.max_chunk_words, args.max_panel_words)
         manifest_parts.append(parsed)
@@ -390,6 +392,9 @@ def main() -> None:
     teaser_path = story_dir / "teaser_short.md"
     if args.include_short and teaser_path.exists():
         teaser_parsed = parse_markdown_part(teaser_path, "teaser_short", max_chunk_words=300, max_panel_words=args.short_max_panel_words)
+
+    if any(not u["segments"] for u in manifest_parts):
+        parser.error("Each selected part needs spoken narration")
 
     all_units = manifest_parts + ([teaser_parsed] if teaser_parsed else [])
     for unit in all_units:
@@ -434,18 +439,26 @@ def main() -> None:
         "recommended_voice": "Enzo",
         "backup_voices": ["Sami", "Riko", "Brio"],
         "style_preset": "Narration",
-        "custom_style_directive": "Commanding, calm, slightly dry dark-fantasy audiobook narrator around 155 WPM; crisp vocal modulation for blunt veteran, cold mage, and gritty street-boss dialogue; natural dramatic pauses.",
+        "custom_style_directive": "Clear, measured narration with natural pauses. Match the project voice direction.",
         "temperature": 0.85,
         "output_pcm_format": "audio/L16;rate=24000 (16-bit mono WAV)",
         "supported_expression_tags_used": ["<short pause>", "<long pause>", "<chuckles>", "<whispers>", "<sighs>", "<cough>", "<gasp>", "<grunt>", "<snort>"],
     }
     (prod_dir / "audio" / "aistudio_tts_config.json").write_text(json.dumps(tts_recipe, indent=2), encoding="utf-8")
 
+    # Shared visual direction for story panels and identity sheets.
+    bible_file = story_dir / "series_bible.json"
+    bible = json.loads(bible_file.read_text(encoding="utf-8")) if bible_file.exists() else {}
+    style = bible.get("series_style_lock") or (
+        "Flat-color 2D Korean webtoon, 16:9, fine ink contours, matte skin, grouped hair shapes, "
+        "restrained cel shadows, clear perspective. Match the script's era and location. "
+        "Blank surfaces for editor lettering. No screenshot controls, photographic textures or baked-in UI."
+    )
     # Emit readable image prompt sheet
     prompt_lines = [
         "# Storyboard Image Prompt Sheet (Authentic Korean Manhwa / Webtoon Recap Aesthetic)",
         "",
-        "Global Style Directive (append to every panel): `Dark fantasy Korean webtoon / manhwa illustration, crisp expressive ink linework, dramatic chiaroscuro rim lighting, rich painterly shading. Multi-tier manhwa comic strip framing with clean panel gutters. Any system status windows or quant ledger stats MUST be rendered as an IN-SCENE DIEGETIC translucent glowing cyan-blue holographic screen floating in 3D perspective in front of the character (neon cyan borders, gold corner filigree, floating mana motes). ZERO external dark overlay boxes, ZERO synthetic bottom banners, ZERO watermarks.`",
+        f"Apply to each prompt: {style}",
         "",
     ]
     for unit in all_units:
@@ -460,7 +473,7 @@ def main() -> None:
     char_lines = [
         "# Character Reference Sheet Prompts (Generate FIRST & Upload as Reference for Every Scene)",
         "",
-        "Global Style Directive: `Dark fantasy Korean webtoon / manhwa character reference sheet, clean front portrait + 3/4 upper-body pose on neutral dark-slate studio background, sharp dark ink linework, dramatic rim lighting, ZERO text, ZERO labels, ZERO speech bubbles.`",
+        f"Apply to each prompt: {style}",
         "",
     ]
     if bible_path.exists():
@@ -478,7 +491,7 @@ def main() -> None:
                     slug = re.sub(r"[^a-z0-9]+", "_", cols[0].lower()).strip("_")
                     role = cols[1]
                     status = cols[2]
-                    char_lines.append(f"- **`{slug}.png`** ({cols[0]} — {role}): Dark fantasy Korean manhwa character sheet of {cols[0]} ({role}; {status}). Sharp ink linework, neutral dark slate background, ZERO text.")
+                    char_lines.append(f"- **`{slug}.png`** ({cols[0]} — {role}): Front and three-quarter character sheet of {cols[0]} ({role}; {status}). Sharp ink linework, plain neutral background, ZERO text.")
     (prod_dir / "character_sheet_prompts.md").write_text("\n".join(char_lines) + "\n", encoding="utf-8")
 
     # Emit 4-track audio shopping list

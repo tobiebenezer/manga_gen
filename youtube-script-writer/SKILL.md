@@ -23,7 +23,7 @@ Turn any reference YouTube video, channel, or saved **Style Blueprint** into an 
 
 ## Workflow
 
-Execute every step in order. Do not skip to drafting before the Style Blueprint and Beat Sheet are grounded in real telemetry.
+Select a path from the request. For an original premise, use the supplied style or a bundled profile and begin with a beat sheet. For existing scripts, preserve the approved narration and go to assembly. Use reference extraction only when reference analysis is requested. Put spoken prose on its own lines and bracketed PANEL, ON-SCREEN, MOTION, SFX and BGM SHIFT cues on separate lines. Deliver even a single production part in parts/part_01.md. Budget spoken time per section including dedicated pauses.
 
 ### Step 1: Intake & Mode Detection
 
@@ -52,7 +52,7 @@ If the topic/source material (or saga vs. pilot duration choice) is missing, ask
 2. Otherwise run the self-contained fetcher script via `uv`:
 
 ```bash
-uv run --script ~/.gemini/config/skills/youtube-script-writer/scripts/fetch_youtube.py "<URL>" \
+uv run --script ./scripts/fetch_youtube.py "<URL>" \
   --mode auto \
   --format auto \
   --count 3 \
@@ -89,22 +89,22 @@ Before drafting prose:
 
 ### Step 5: Draft, Story-Review, Reader-Sim & Assemble
 
-1. Read the matching template in [references/script-templates.md](./references/script-templates.md) and [references/anti-slop-checklist.md](./references/anti-slop-checklist.md), plus `/writing-principles` (`~/.gemini/config/skills/writing-principles/SKILL.md`) for Trust-the-Reader, Economy, Punctuation Tells, and the 5 Reader Reward Channels.
+1. Read the matching template in [references/script-templates.md](./references/script-templates.md) and [references/anti-slop-checklist.md](./references/anti-slop-checklist.md), checking economy, continuity and clarity of spoken delivery.
 2. **Single-Part (`<=20 min`)**:
    - Draft the complete script in one pass.
    - Run a **Dual Verification Pass** before delivery:
-     1. **`story-review` (`~/.gemini/config/skills/story-review/SKILL.md`)**: check structure, POV/tense lock, character voice distinction, math/continuity, and copyedit cleanliness.
-     2. **`reader-sim` (`~/.gemini/config/skills/reader-sim/SKILL.md`)**: read as a first-time YouTube viewer/listener matching the target channel's audience, checking where attention holds vs. drifts across Transportation, Aesthetic, Social Simulation, Flow, and Curiosity.
+     1. **`story-review` (editorial pass)**: check structure, POV/tense lock, character voice distinction, math/continuity, and copyedit cleanliness.
+     2. **`reader-sim` (listener pass)**: read as a first-time YouTube viewer/listener matching the target channel's audience, checking where attention holds vs. drifts across Transportation, Aesthetic, Social Simulation, Flow, and Curiosity.
    - Fix every convergence issue and verify spoken word count within **±15%** of budget.
 3. **Multi-Hour Saga (`>20 min`)**:
    - Draft **sequentially Part-by-Part** into `<workspace>/<story-slug>/parts/part_01.md` .. `part_NN.md`.
    - Before drafting `part_XX.md`, read `00_master_bible.md` + `01_continuity_state.md` so names, stats, wealth, defeated rivals, and the exact last 2 spoken sentences carry over seamlessly.
    - Run the Read-Aloud & Anti-Slop Audit on each part, then immediately update `01_continuity_state.md`.
-   - After drafting all parts (or at Arc milestones), run parallel **`story-review`** (continuity/math/voice/line) and **`reader-sim`** (first-time binge-listener tracking middle-act attention and climax payoff) lanes, synthesize into `REVIEW_REPORT.md`, and revise weak spots before final assembly.
+   - After drafting all parts (or at Arc milestones), run **`story-review`** (continuity/math/voice/line) and **`reader-sim`** (first-time binge-listener tracking middle-act attention and climax payoff) lanes, synthesize into `REVIEW_REPORT.md`, and revise weak spots before final assembly.
    - Run the assembler to verify exact spoken word counts, runtime math, and generate production + TTS files:
 
 ```bash
-uv run --script ~/.gemini/config/skills/youtube-script-writer/scripts/assemble_script.py "<workspace>/<story-slug>" \
+uv run --script ./scripts/assemble_script.py "<workspace>/<story-slug>" \
   --wpm <creator_WPM> \
   --target-part-minutes <part_minutes> \
   --target-total-minutes <total_minutes>

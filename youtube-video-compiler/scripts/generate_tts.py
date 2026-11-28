@@ -22,6 +22,7 @@ import asyncio
 import json
 import os
 import struct
+import tempfile
 import subprocess
 from pathlib import Path
 
@@ -194,7 +195,13 @@ def stitch_unit(unit: dict, norm_dir: Path, parts_out_dir: Path, gap_sec: float 
             })
             scur += sdur
 
+    # Hold the preceding visual through inter-chunk silence and the encoded tail.
+    for i, segment in enumerate(segment_timings):
+        end = segment_timings[i + 1]["start"] if i + 1 < len(segment_timings) else round(actual_dur, 3)
+        segment["end"] = end
+        segment["duration"] = round(end - segment["start"], 3)
     return {
+        "timing_basis": "measured part duration; word-weighted segment estimates within measured chunks",
         "part_id": unit["part_id"],
         "title": unit["title"],
         "audio_file": str(part_mp3),
@@ -209,22 +216,25 @@ def stitch_unit(unit: dict, norm_dir: Path, parts_out_dir: Path, gap_sec: float 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Synthesize/assemble narration audio and compute exact timings.")
     parser.add_argument("story_dir", type=Path)
-    parser.add_argument("--mode", choices=["assemble-wavs", "edge-tts", "gemini-api"], required=True)
-    parser.add_argument("--voice", default="en-US-ChristopherNeural", help="Voice name (e.g. Enzo for Gemini, en-US-ChristopherNeural for edge-tts)")
+    parser.add_argument("--mode", choices=["assemble-wavs", "edge-tts", "gemini-api", "local-preview"], required=True)
+    parser.add_argument("--voice", default=None, help="Voice name (e.g. Enzo for Gemini, en-US-ChristopherNeural for edge-tts)")
     parser.add_argument("--rate", default="+4%", help="Speaking rate adjustment for edge-tts")
     parser.add_argument("--model", default="gemini-3.8-flash-tts", help="Gemini TTS model ID")
-    parser.add_argument("--style", default="Read with commanding, calm, wry fantasy audiobook narration and crisp pauses.", help="Style directive for gemini-api")
+    parser.add_argument("--style", default="Read clearly with measured pacing and natural pauses.", help="Style directive for gemini-api")
     parser.add_argument("--temperature", type=float, default=0.85)
     parser.add_argument("--parts", default="all", help="Comma list of part_ids like 'p01' or 'all'")
     parser.add_argument("--include-short", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
 
+    if args.voice is None:
+        args.voice = {"local-preview": "slt", "gemini-api": "Enzo"}.get(args.mode, "en-US-ChristopherNeural")
     prod_dir = args.story_dir.resolve() / "production"
     manifest = json.loads((prod_dir / "production_manifest.json").read_text(encoding="utf-8"))
     raw_dir = prod_dir / "audio" / "raw_wav"
     norm_dir = prod_dir / "audio" / "norm_chunks"
     parts_out_dir = prod_dir / "audio" / "parts"
+    raw_dir.mkdir(parents=True, exist_ok=True)
     norm_dir.mkdir(parents=True, exist_ok=True)
     parts_out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -245,6 +255,16 @@ def main() -> None:
                 if src is None:
                     raise FileNotFoundError(f"Expected downloaded AI Studio file at {raw_dir / (cid + '.wav')}")
                 normalize_chunk_to_mp3(src, norm_mp3)
+            elif args.mode == "local-preview":
+                # Keep user narration out of FFmpeg filter expressions and shell commands.
+                if args.voice not in {"slt", "kal", "kal16", "awb", "rms"}:
+                    parser.error("Unsupported flite voice")
+                with tempfile.TemporaryDirectory() as tmp:
+                    Path(tmp, "speech.txt").write_text(ch["text_plain"], encoding="utf-8")
+                    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                    f"flite=textfile=speech.txt:voice={args.voice}", "speech.wav"],
+                                   cwd=tmp, check=True)
+                    normalize_chunk_to_mp3(Path(tmp, "speech.wav"), norm_mp3)
             elif args.mode == "edge-tts":
                 raw_mp3 = raw_dir / f"{cid}_edge.mp3"
                 asyncio.run(synth_edge_tts(ch["text_plain"], raw_mp3, args.voice, args.rate))

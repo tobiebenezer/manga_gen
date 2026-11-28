@@ -21,6 +21,7 @@ import argparse
 import json
 import math
 import shutil
+from storyboard_edit import read_edit
 import subprocess
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
@@ -177,9 +178,12 @@ def render_clip_segment(
     idx: int,
     hud_png: Path | None,
     work_dir: Path,
+    full_bleed: bool = False,
+    masks: tuple = (),
+    exact: bool = False,
 ) -> None:
     tw, th = (1080, 1920) if vertical else (1920, 1080)
-    dur = max(0.35, duration)
+    dur = duration if exact else max(0.35, duration)
     fps = 30
 
     if is_video:
@@ -187,12 +191,12 @@ def render_clip_segment(
         # Hold the matching still panel with gentle Ken Burns for (dur - clip_dur), then transition seamlessly into the 10s animated clip!
         clip_dur = ffprobe_duration(asset_path)
         still_path = next((p for ext in (".png", ".jpg", ".jpeg", ".webp") if (p := prod_dir / "assets" / "panels" / f"{asset_path.stem}{ext}").exists()), None)
-        if dur > clip_dur + 1.0 and still_path is not None:
+        if not exact and dur > clip_dur + 1.0 and still_path is not None:
             hold_dur = dur - clip_dur
             hold_mp4 = work_dir / f"hold_{idx:03d}.mp4"
             anim_mp4 = work_dir / f"anim_{idx:03d}.mp4"
-            render_clip_segment(prod_dir, still_path, False, hold_dur, hold_mp4, vertical, idx, None, work_dir)
-            render_clip_segment(prod_dir, asset_path, True, clip_dur, anim_mp4, vertical, idx, None, work_dir)
+            render_clip_segment(prod_dir, still_path, False, hold_dur, hold_mp4, vertical, idx, None, work_dir, full_bleed)
+            render_clip_segment(prod_dir, asset_path, True, clip_dur, anim_mp4, vertical, idx, None, work_dir, full_bleed)
             clist = work_dir / f"_ha_{idx:03d}.txt"
             clist.write_text(f"file '{hold_mp4.resolve()}'\nfile '{anim_mp4.resolve()}'\n", encoding="utf-8")
             run_cmd(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(clist), "-c", "copy", str(out_mp4)])
@@ -212,6 +216,10 @@ def render_clip_segment(
             return
         vf = f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},fps={fps},format=yuv420p"
         inputs = ["-stream_loop", "-1", "-i", str(asset_path)]
+    elif full_bleed and not vertical:
+        # Preserve the entire composition, including panel gutters and safe areas.
+        inputs = ["-loop", "1", "-framerate", str(fps), "-i", str(asset_path)]
+        vf = f"scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p"
     else:
         tilt = (-0.7 if idx % 3 == 1 else (0.7 if idx % 3 == 2 else 0.0)) if not vertical else 0.0
         comp_jpg = work_dir / f"comp_{idx:03d}.jpg"
@@ -236,6 +244,8 @@ def render_clip_segment(
         vf = f"crop={tw}:{th}:x='{x_expr}':y='{y_expr}',fps={fps},format=yuv420p"
         inputs = ["-loop", "1", "-framerate", str(fps), "-i", str(comp_jpg)]
 
+    for x, y, w, h in masks:
+        vf += f",drawbox=x=iw*{x}:y=ih*{y}:w=iw*{w}:h=ih*{h}:color=black:t=fill"
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs]
     if hud_png and hud_png.exists():
         hud_end = max(1.2, dur - 0.25)
@@ -245,6 +255,8 @@ def render_clip_segment(
             f"[1:v]format=rgba,fade=t=in:st=0.25:d=0.35:alpha=1,fade=t=out:st={hud_end:.2f}:d=0.35:alpha=1[hud];"
             f"[base][hud]overlay=0:0:shortest=1[vout]"
         )
+        if exact:
+            fc = f"[0:v]{vf}[base];[base][1:v]overlay=0:0:shortest=1[vout]"
         cmd.extend(["-filter_complex", fc, "-map", "[vout]"])
     else:
         cmd.extend(["-vf", vf])
@@ -263,7 +275,8 @@ def build_4track_audio(prod_dir: Path, unit_timing: dict, out_m4a: Path, work_di
     Mix Track 1 (VO -14 LUFS) + Track 2 (Environment Ambience -31 dB) +
     Track 3 (BGM -28 dB) + Track 4 (Chained Spot SFX -16 dB) with Silence Dropouts.
     """
-    vo_path = Path(unit_timing["audio_file"])
+    local_vo = prod_dir / "audio" / "parts" / (unit_timing["part_id"] + ".mp3")
+    vo_path = local_vo if local_vo.is_file() else Path(unit_timing["audio_file"])
     total_dur = float(unit_timing["duration"])
     segs = unit_timing["segments"]
 
@@ -384,7 +397,7 @@ def build_4track_audio(prod_dir: Path, unit_timing: dict, out_m4a: Path, work_di
     run_cmd(cmd)
 
 
-def compile_unit(prod_dir: Path, unit_timing: dict, out_mp4: Path, vertical: bool = False, allow_fallback: bool = False, disable_hud: bool = True) -> None:
+def compile_unit(prod_dir: Path, unit_timing: dict, out_mp4: Path, vertical: bool = False, allow_fallback: bool = False, disable_hud: bool = True, full_bleed: bool = False) -> None:
     part_id = unit_timing["part_id"]
     work_dir = prod_dir / "rendered" / f"_work_{part_id}"
     if work_dir.exists():
@@ -399,7 +412,7 @@ def compile_unit(prod_dir: Path, unit_timing: dict, out_mp4: Path, vertical: boo
     visual_blocks: list[dict] = []
     for seg in unit_timing["segments"]:
         use_hud = seg["hud_id"] if not disable_hud else None
-        if visual_blocks and visual_blocks[-1]["panel_id"] == seg["panel_id"] and not use_hud:
+        if visual_blocks and visual_blocks[-1]["panel_id"] == seg["panel_id"] and visual_blocks[-1]["hud_id"] == use_hud:
             visual_blocks[-1]["end"] = seg["end"]
             visual_blocks[-1]["duration"] = round(visual_blocks[-1]["end"] - visual_blocks[-1]["start"], 3)
         else:
@@ -411,11 +424,22 @@ def compile_unit(prod_dir: Path, unit_timing: dict, out_mp4: Path, vertical: boo
                 "duration": seg["duration"],
             })
 
+    edit_path = prod_dir / "storyboards" / f"{part_id}.json"
+    reviewed = edit_path.is_file()
+    if reviewed:
+        visual_blocks = read_edit(edit_path, unit_timing["duration"], work_dir, vertical)
+
     # Pre-validate ALL required panel IDs before rendering any FFmpeg frames
     missing_ids = []
     resolved_assets: list[tuple[Path, bool]] = []
     for blk in visual_blocks:
         try:
+            if reviewed:
+                exact_file = panels_dir / blk["image_filename"]
+                if not exact_file.is_file():
+                    raise FileNotFoundError(exact_file)
+                resolved_assets.append((exact_file, False))
+                continue
             resolved_assets.append(find_panel_asset(prod_dir, blk["panel_id"], fallback_pool, allow_fallback=allow_fallback))
         except FileNotFoundError:
             if blk["panel_id"] not in missing_ids:
@@ -426,8 +450,15 @@ def compile_unit(prod_dir: Path, unit_timing: dict, out_mp4: Path, vertical: boo
     clip_files: list[Path] = []
     for idx, (blk, (asset_path, is_vid)) in enumerate(zip(visual_blocks, resolved_assets)):
         hud_png = (hud_dir / f"{blk['hud_id']}.png") if blk["hud_id"] else None
+        if reviewed:
+            hud_png = blk["edit_hud"]
         clip_out = work_dir / f"seg_{idx:03d}.mp4"
-        render_clip_segment(prod_dir, asset_path, is_vid, blk["duration"], clip_out, vertical, idx, hud_png, work_dir)
+        # Quantize absolute boundaries once to avoid accumulating a frame per cut.
+        frames = round(blk["end"] * 30) - round(blk["start"] * 30)
+        if frames <= 0:
+            continue
+        render_clip_segment(prod_dir, asset_path, is_vid, frames / 30, clip_out, vertical, idx,
+                            hud_png, work_dir, full_bleed or reviewed, blk.get("masks", ()), reviewed or full_bleed)
         clip_files.append(clip_out)
 
     # Lossless concat video segments
@@ -451,7 +482,7 @@ def compile_unit(prod_dir: Path, unit_timing: dict, out_mp4: Path, vertical: boo
         "-i", str(mixed_audio),
         "-map", "0:v:0", "-map", "1:a:0",
         "-c:v", "copy", "-c:a", "copy",
-        "-shortest", "-movflags", "+faststart",
+        "-movflags", "+faststart",
         str(out_mp4),
     ])
     shutil.rmtree(work_dir, ignore_errors=True)
@@ -465,6 +496,7 @@ def main() -> None:
     parser.add_argument("--concat-final", action="store_true", help="Concatenate rendered parts into FINAL_VIDEO.mp4")
     parser.add_argument("--allow-fallback", action="store_true", help="Allow reusing random pool panels if exact panel_id is missing (debug only)")
     parser.add_argument("--enable-synthetic-hud", action="store_true", help="Enable synthetic external Pillow bottom HUD overlay cards (disabled by default in favor of diegetic in-art manhwa status screens)")
+    parser.add_argument("--full-bleed", action="store_true", help="Keep landscape webtoon panels full-frame")
     args = parser.parse_args()
 
     prod_dir = args.story_dir.resolve() / "production"
@@ -483,7 +515,7 @@ def main() -> None:
 
     if args.include_short and "teaser_short" in timings["units"]:
         short_out = rendered_dir / "TEASER_SHORT.mp4"
-        compile_unit(prod_dir, timings["units"]["teaser_short"], short_out, vertical=True, allow_fallback=args.allow_fallback, disable_hud=disable_hud)
+        compile_unit(prod_dir, timings["units"]["teaser_short"], short_out, vertical=True, allow_fallback=args.allow_fallback, disable_hud=disable_hud, full_bleed=args.full_bleed)
         outputs.append(str(short_out))
 
     part_mp4s = []
@@ -492,9 +524,9 @@ def main() -> None:
         if wanted is not None and pid not in wanted:
             continue
         if pid not in timings["units"]:
-            continue
+            raise ValueError(f"Missing narration timings for {pid}")
         p_out = rendered_dir / f"{pid}.mp4"
-        compile_unit(prod_dir, timings["units"][pid], p_out, vertical=False, allow_fallback=args.allow_fallback, disable_hud=disable_hud)
+        compile_unit(prod_dir, timings["units"][pid], p_out, vertical=False, allow_fallback=args.allow_fallback, disable_hud=disable_hud, full_bleed=args.full_bleed)
         part_mp4s.append(p_out)
         outputs.append(str(p_out))
 
